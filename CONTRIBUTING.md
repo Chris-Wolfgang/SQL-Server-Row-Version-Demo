@@ -69,6 +69,9 @@ Before you open a pull request:
 
 - Keep each pull request focused on one change.
 - Reference the related issue in the description.
+- If the change is visible to a reader of an example (a script or its ReadMe), add one changelog fragment
+  to `changelog/unreleased/`; [its README](changelog/unreleased/README.md) explains the format. The CI
+  check validates fragments but does not require one here, so this is up to you.
 - Changes to workflow files under `.github/workflows/` go in a pull request of their own.
 - Respond to review feedback in a timely manner.
 
