@@ -6,9 +6,12 @@ This project demonstrates how to identify new and updated records in a source ta
 
 - Basic understanding of SQL and T-SQL.
 - SQL Server installed on your machine or access to a SQL Server instance.
-- AdventureWorks database installed in your SQL Server instance. If you don't, you can:
-  - Download the AdventureWorks database from [Microsoft's website](https://learn.microsoft.com/en-us/sql/samples/adventureworks-install-configure?view=sql-server-ver16).
-  - Use another sample database of your choice. Just make sure to change the table names in the scripts below.
+- The `AdventureWorks2022` sample database installed in your SQL Server instance. Every script starts with
+  `USE AdventureWorks2022`, and the update scripts use three-part names such as
+  `[AdventureWorks2022].[Demo].[Source]`. If you don't have it, you can:
+  - Download `AdventureWorks2022` from [Microsoft's website](https://learn.microsoft.com/en-us/sql/samples/adventureworks-install-configure?view=sql-server-ver16).
+  - Use another AdventureWorks version or another sample database of your choice. Change the database
+    name (in the `USE` lines and the three-part names) as well as the table names in the scripts below.
 
 ## Disclaimer
 
@@ -103,11 +106,16 @@ This script synchronizes the destination table with new or updated records from 
 
 5. Deletes any rows from `demo.Destination` whose `rowguid` is no longer in `demo.Source`, then commits the transaction.
 
-By getting the current maximum version number in `demo.Destination`, you can identify which records have been added or updated in `demo.Source` since the last time you checked. By deleting these records, you are removing the old versions of the records from `demo.Destination` and allowing the next step to insert the new versions of the records.
+By getting the current maximum version number in `demo.Destination`, you can identify which records have been updated in `demo.Source` since the last time you checked. By deleting these records, you are removing the old versions of the records from `demo.Destination` and allowing the next step to insert the new versions of the records.
 
-Finally, select all the records from `demo.Source` that are missing from `demo.Destination` and insert them into `demo.Destination`. This gives all the new and updated records from `demo.Source`.
+The insert step then copies every record from `demo.Source` (below `@UpperBound`) that is missing from `demo.Destination`: the new records and the updated ones just deleted. The delete step after it removes the records that are gone from the source.
 
 Why `@UpperBound`? A `rowversion` is assigned when a row is written, not when its transaction commits. If transaction A updates a row (and gets, say, version 100) and is still open while transaction B updates another row (version 101) and commits, a run that copied B's row would move `@CurrentMaxVersion` to 101; when A commits, its row has version 100, below the mark, and would never be copied. `MIN_ACTIVE_ROWVERSION()` is the lowest version that may still belong to an open transaction, so stopping just below it leaves B's row for the next run, by which time A has committed and both rows are copied.
+
+What you see while A is open depends on the database's isolation settings:
+
+- Under SQL Server's default `READ COMMITTED` (locking, `READ_COMMITTED_SNAPSHOT OFF`), the update script waits: its reads of `demo.Source` block on A's row lock until A commits or rolls back. When it then continues it still copies neither A's nor B's row, because both are at or above the `@UpperBound` it read at the start; the next run copies both.
+- Under row versioning (`READ_COMMITTED_SNAPSHOT ON`, the Azure SQL Database default, or snapshot isolation), the script does not wait: it reads the last committed data and returns at once. This is where `@UpperBound` matters most. Without it, the run would copy B's row and A's update would be lost for good.
 
 The last step handles deletes. `rowversion` cannot detect them: a deleted row is simply gone, with no version left to compare, so the script compares the keys of the two tables instead. That reads every key of both tables on each run, which is fine for this demo but grows with the table. In a production system you would usually record deletes instead, for example with a soft-delete flag (an update, so it gets a new `rowversion`), a trigger that writes deleted keys to a tombstone table, or SQL Server Change Tracking.
 
