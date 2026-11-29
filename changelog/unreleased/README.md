@@ -28,13 +28,14 @@ Propagate rows deleted from the source table to the destination table in example
   | `fix` | A script or ReadMe correction | Fixed |
   | `docs` | Other reader-visible text changes | Documentation |
   | `internal` | CI, tooling or repository housekeeping with no visible effect | Internal |
+  | `dependencies` | GitHub Actions and tool version bumps | Dependencies |
 
 - **The rest** is a one-sentence, reader-facing description.
 
 ## When a fragment is needed
 
 The CI check (`scripts/changelog.ps1 check`, run by `.github/workflows/changelog.yaml`) is the
-repo-template script unchanged. It requires a fragment only when a PR changes files under `src/`, and this
+repo-template script, copied unchanged (re-copy it when the template's version moves). It requires a fragment only when a PR changes files under `src/`, and this
 repository has no `src/` (the examples live under `example/`), so here a fragment is **encouraged, not
 enforced**. The check still validates every fragment in this directory on every PR: a recognised `type:`
 on line 1 and a non-empty description.
