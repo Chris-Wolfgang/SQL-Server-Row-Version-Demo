@@ -112,6 +112,64 @@ expect "Doe rows left in the destination after the fourth update" 0 \
 expect "destination rows after the fourth update" "$(scalar "$source_count")" "$(scalar "$dest_count")"
 expect "rows that differ after the fourth update" 0 "$(scalar "$diff_count")"
 
+# The ReadMe's "Why @UpperBound?" paragraph: a row written by a transaction that is still open
+# while step 2 runs must not be skipped for good. The lost update shows only under row
+# versioning (READ_COMMITTED_SNAPSHOT ON, the Azure SQL Database default); under the default
+# locking READ COMMITTED step 2 just waits for the open transaction. So turn it on here.
+dbscalar() { sql -d AdventureWorks2022 -h -1 -W -Q "SET NOCOUNT ON; $1" | tr -d '\r' | head -n 1; }
+sql -Q "ALTER DATABASE AdventureWorks2022 SET READ_COMMITTED_SNAPSHOT ON WITH ROLLBACK IMMEDIATE"
+first_id="$(dbscalar "SELECT MIN(BusinessEntityID) FROM Demo.Source")"
+# Transaction A updates a row (taking the lower rowversion) and stays open for 15 seconds.
+sql -d AdventureWorks2022 -Q "SET NOCOUNT ON; BEGIN TRANSACTION;
+    UPDATE Demo.Source SET Title = 'Open' WHERE BusinessEntityID = $first_id;
+    WAITFOR DELAY '00:00:15'; COMMIT TRANSACTION;" > /dev/null &
+open_tx_pid=$!
+for attempt in $(seq 1 50); do
+    if [[ "$(dbscalar "SELECT CASE WHEN MIN_ACTIVE_ROWVERSION() <= @@DBTS THEN 1 ELSE 0 END")" == 1 ]]; then
+        break
+    fi
+    if [[ "$attempt" -eq 50 ]]; then
+        echo "FAIL: transaction A did not start within 10 seconds" >&2
+        exit 1
+    fi
+    sleep 0.2
+done
+# Transaction B inserts a row (a higher rowversion) and commits while A is still open.
+sql -d AdventureWorks2022 -Q "SET NOCOUNT ON; INSERT INTO Demo.Source
+    (BusinessEntityID, PersonType, NameStyle, Title, FirstName, MiddleName, LastName, Suffix,
+     EmailPromotion, AdditionalContactInfo, Demographics, ModifiedDate, rowguid)
+    SELECT MAX(BusinessEntityID) + 1, 'EM', 0, 'Mr.', 'Committed', NULL, 'WhileOpen', NULL,
+     2, NULL, NULL, GETDATE(), NEWID() FROM Demo.Source"
+sql -i "$example/2 - Update Table.sql" > /dev/null
+expect "rows copied at or above MIN_ACTIVE_ROWVERSION() while A is open" 0 \
+    "$(scalar "SELECT COUNT(*) FROM AdventureWorks2022.Demo.Destination WHERE LastName = 'WhileOpen'")"
+wait "$open_tx_pid"
+sql -i "$example/2 - Update Table.sql" > /dev/null
+expect "title of A's row once A has committed and step 2 ran again" Open \
+    "$(scalar "SELECT Title FROM AdventureWorks2022.Demo.Destination WHERE BusinessEntityID = $first_id")"
+expect "B's row once step 2 ran again" 1 \
+    "$(scalar "SELECT COUNT(*) FROM AdventureWorks2022.Demo.Destination WHERE LastName = 'WhileOpen'")"
+expect "rows that differ after the open-transaction run" 0 "$(scalar "$diff_count")"
+expect "destination rows whose SourceVersion lags the source after the open-transaction run" 0 "$(scalar "$stale_count")"
+sql -Q "ALTER DATABASE AdventureWorks2022 SET READ_COMMITTED_SNAPSHOT OFF WITH ROLLBACK IMMEDIATE"
+
+# Step 2 runs in one transaction: when it fails part-way (here an insert into Destination fails
+# after the updated rows' old copies were deleted), Destination must be left as it was.
+sql -d AdventureWorks2022 -Q "CREATE TRIGGER Demo.FailDestinationInsert ON Demo.Destination AFTER INSERT
+    AS THROW 50000, 'test: insert into Demo.Destination failed', 1;"
+sql -Q "SET NOCOUNT ON; UPDATE AdventureWorks2022.Demo.Source SET ModifiedDate = GETDATE() WHERE FirstName = 'Crystal'"
+rows_before_failure="$(scalar "$dest_count")"
+if sql -i "$example/2 - Update Table.sql" > /dev/null 2>&1; then
+    echo "FAIL: step 2 succeeded although inserts into Demo.Destination fail" >&2
+    exit 1
+fi
+echo "ok: step 2 fails when an insert into Demo.Destination fails"
+expect "destination rows after the failed update" "$rows_before_failure" "$(scalar "$dest_count")"
+sql -d AdventureWorks2022 -Q "DROP TRIGGER Demo.FailDestinationInsert"
+sql -i "$example/2 - Update Table.sql" > /dev/null
+expect "rows that differ after the update following the failure" 0 "$(scalar "$diff_count")"
+expect "destination rows whose SourceVersion lags the source after the update following the failure" 0 "$(scalar "$stale_count")"
+
 sql -i "$example/5 - Teardown.sql"
 expect "Demo schema after teardown" 0 \
     "$(scalar "SELECT COUNT(*) FROM AdventureWorks2022.sys.schemas WHERE name = 'Demo'")"
