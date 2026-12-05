@@ -18,16 +18,44 @@ DECLARE @UpperBound BINARY(8) = MIN_ACTIVE_ROWVERSION();
 
 
 
--- Delete any records from destination that have been updated in the source
+-- Read the rows to copy from the source ONCE: the new and updated rows (version above
+-- @CurrentMaxVersion) and any row missing from the destination, all below @UpperBound.
+-- The delete and the insert below both work from this copy. If they each read Demo.Source,
+-- a row updated (and committed) by another session between the two reads would be deleted
+-- from the destination by the first and, now at or above @UpperBound, skipped by the second:
+-- the run would leave it out of Demo.Destination until the next run.
+
+Print 'Reading new and updated records from source'
+
+DROP TABLE IF EXISTS #Changes;
+
+SELECT [BusinessEntityID]
+      ,[PersonType]
+      ,[NameStyle]
+      ,[Title]
+      ,[FirstName]
+      ,[MiddleName]
+      ,[LastName]
+      ,[Suffix]
+      ,[EmailPromotion]
+      ,[AdditionalContactInfo]
+      ,[Demographics]
+      ,[rowguid]
+      ,[ModifiedDate]
+      ,CONVERT(BINARY(8), Version) AS Version
+	INTO #Changes
+	FROM [AdventureWorks2022].[Demo].[Source]
+	WHERE version < @UpperBound
+	  AND (version > @CurrentMaxVersion
+	       OR rowguid NOT IN (SELECT [rowguid] FROM Demo.Destination))
+
+
+
+-- Delete the destination's old copies of the updated records
 
 Print 'deleting records updated in source from destination';
 
-WITH UpdatedRecords AS
-(
-SELECT rowguid FROM  [AdventureWorks2022].[Demo].[Source]
-	WHERE version > @CurrentMaxVersion AND version < @UpperBound
-)
-DELETE FROM Demo.Destination WHERE rowguid IN (SELECT rowguid FROM UpdatedRecords)
+DELETE FROM Demo.Destination WHERE rowguid IN (SELECT rowguid FROM #Changes)
 
 
 
@@ -50,9 +78,7 @@ SELECT [BusinessEntityID]
       ,[rowguid]
       ,[ModifiedDate]
 	  ,Version
-	FROM [AdventureWorks2022].[Demo].[Source]
-	WHERE rowguid NOT IN (SELECT [rowguid] FROM Demo.Destination)
-	  AND version < @UpperBound
+	FROM #Changes
 
 
 -- Remove records that were deleted from the source. A deleted row leaves no rowversion
@@ -63,3 +89,5 @@ DELETE FROM [AdventureWorks2022].[Demo].[Destination]
 	WHERE rowguid NOT IN (SELECT [rowguid] FROM [AdventureWorks2022].[Demo].[Source])
 
 COMMIT TRANSACTION;
+
+DROP TABLE #Changes;
