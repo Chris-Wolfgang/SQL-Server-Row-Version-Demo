@@ -170,6 +170,40 @@ sql -i "$example/2 - Update Table.sql" > /dev/null
 expect "rows that differ after the update following the failure" 0 "$(scalar "$diff_count")"
 expect "destination rows whose SourceVersion lags the source after the update following the failure" 0 "$(scalar "$stale_count")"
 
+# Step 2 must read Demo.Source once. Another session that updates (and commits) a row while
+# step 2 is between deleting the destination's old copies and inserting the new ones must not
+# make that row disappear from Demo.Destination: the run may leave it stale, never missing.
+# Default locking READ COMMITTED here: step 2's reads of Demo.Source do not block the writer.
+# Hold step 2 open just before its insert with a copy of the script that waits there.
+paused_step2="$(mktemp)"
+sed "/^-- Add missing records/i WAITFOR DELAY '00:00:06';" "$example/2 - Update Table.sql" > "$paused_step2"
+if [[ "$(grep -c "^WAITFOR DELAY" "$paused_step2")" != 1 ]]; then
+    echo "FAIL: could not find the '-- Add missing records' line in step 2 to pause before" >&2
+    exit 1
+fi
+sql -Q "SET NOCOUNT ON; UPDATE AdventureWorks2022.Demo.Source SET Title = 'One' WHERE BusinessEntityID = $first_id"
+sql -i "$paused_step2" > /dev/null &
+paused_pid=$!
+for attempt in $(seq 1 50); do
+    if [[ "$(scalar "SELECT COUNT(*) FROM sys.dm_exec_requests WHERE wait_type = 'WAITFOR'")" == 1 ]]; then
+        break
+    fi
+    if [[ "$attempt" -eq 50 ]]; then
+        echo "FAIL: the paused step 2 did not reach its WAITFOR within 10 seconds" >&2
+        exit 1
+    fi
+    sleep 0.2
+done
+sql -Q "SET NOCOUNT ON; UPDATE AdventureWorks2022.Demo.Source SET Title = 'Two' WHERE BusinessEntityID = $first_id"
+wait "$paused_pid"
+rm -f "$paused_step2"
+expect "copies of a row updated while step 2 was between its delete and insert" 1     "$(scalar "SELECT COUNT(*) FROM AdventureWorks2022.Demo.Destination WHERE BusinessEntityID = $first_id")"
+expect "destination rows after the update with a concurrent write" "$(scalar "$source_count")" "$(scalar "$dest_count")"
+sql -i "$example/2 - Update Table.sql" > /dev/null
+expect "title of that row once step 2 ran again" Two     "$(scalar "SELECT Title FROM AdventureWorks2022.Demo.Destination WHERE BusinessEntityID = $first_id")"
+expect "rows that differ after the run following the concurrent write" 0 "$(scalar "$diff_count")"
+expect "destination rows whose SourceVersion lags the source after the run following the concurrent write" 0 "$(scalar "$stale_count")"
+
 sql -i "$example/5 - Teardown.sql"
 expect "Demo schema after teardown" 0 \
     "$(scalar "SELECT COUNT(*) FROM AdventureWorks2022.sys.schemas WHERE name = 'Demo'")"
