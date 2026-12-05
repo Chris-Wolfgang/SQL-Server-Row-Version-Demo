@@ -24,7 +24,8 @@ permissions: read-all
 
 concurrency:
   group: scorecard-${{ github.ref }}
-  cancel-in-progress: true
+  # Only a superseded pull_request run is cancelled; a push to main is never cancelled.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   analysis:
