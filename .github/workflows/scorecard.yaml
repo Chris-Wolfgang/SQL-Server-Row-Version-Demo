@@ -78,16 +78,21 @@ jobs:
       # one) is durable: Scorecard emits a fresh SARIF every run. The published
       # scorecard.dev score (README badge) is unaffected.
       #
-      # Suppressed rules (the same two repo-template suppresses for every repository):
+      # Suppressed rules (the same three repo-template suppresses for every repository):
       #   CodeReviewID         - solo-maintainer repository; requiring a second approver
       #                          would force admin-bypass on every PR.
+      #   BranchProtectionID   - same reason. main IS protected (the "Protect main branch"
+      #                          ruleset), but the remaining points need required
+      #                          approvers, code-owner review and last-push approval, which
+      #                          a solo maintainer can only meet with an admin bypass, and
+      #                          that waives every rule.
       #   CIIBestPracticesID   - bestpractices.dev badge is an external registration.
       # FuzzingID and SASTID are NOT suppressed here even though this repository holds only
       # T-SQL scripts and Markdown: whether to filter them is the maintainer's call.
       - name: Filter suppressed findings from SARIF
         shell: bash
         env:
-          SUPPRESSED_RULES: 'CodeReviewID CIIBestPracticesID'
+          SUPPRESSED_RULES: 'CodeReviewID BranchProtectionID CIIBestPracticesID'
         run: |
           set -euo pipefail
           if ! command -v jq >/dev/null 2>&1; then
