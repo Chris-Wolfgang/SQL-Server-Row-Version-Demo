@@ -10,7 +10,7 @@ A file belongs to the first area whose pattern it matches.
 
 | # | Area | Paths | Files | Lines (approx.) |
 |---|---|---|---|---|
-| 1 | all | everything: `example/`, `tests/`, `docs/`, `changelog/`, root `*.md`, `LICENSE`, `.github/`, `.githooks/`, `scripts/`, `.gitattributes`, `.gitignore` | 44 | 3.4k |
+| 1 | all | everything: `example/`, `tests/`, `docs/`, `changelog/`, root `*.md`, `LICENSE`, `.github/`, `.githooks/`, `scripts/`, `.gitattributes`, `.gitignore` | 45 | 2.9k |
 
 ## Invariants
 
